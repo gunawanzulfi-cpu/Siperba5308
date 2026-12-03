@@ -1004,7 +1004,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </div>
           <section id="home" class="page" hidden><div class="preview-banner"><strong>SIPERBA</strong><span>BPS Kabupaten Lembata</span></div>
             <section class="summary-panel" aria-labelledby="kpi-title">
-              <div class="row"><h2 id="kpi-title">Status pengajuan</h2><div class="home-tools"><label class="filter-field">Periode <span class="select-control"><select id="home-period" aria-label="Periode ringkasan"></select></span></label><button id="my-requests" class="button" type="button" data-kpi="" hidden>Lihat permintaan saya</button></div></div>
+              <div class="row"><h2 id="kpi-title">Status pengajuan</h2><div class="home-tools"><label class="filter-field">Periode <span class="select-control"><select id="home-period" aria-label="Periode ringkasan"></select></span></label></div></div>
               <div class="metrics home-metrics"></div>
             </section>
             <section class="summary-panel team-section" aria-labelledby="team-title">
@@ -1126,7 +1126,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const $ = id => document.getElementById(id);
     const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
     const live = true;
-    const apiUrl = 'https://script.google.com/macros/s/AKfycbxq7dXfVbf9yATjRgAHs9oX9i6SSzmt1K0toCByfx4ZuW2UsWG-xd9xkVNCTptCuH861A/exec';
+    const apiUrl = 'https://script.google.com/macros/s/AKfycbyfZ4QrfsX5mw13dCTmZrLCywx_Ui1c8m1V4sbZV_OqBnv2pg_qXMTVIpcs1B6Vg_oa7w/exec';
     const sessionKey = 'siperba5308:login';
     const logoBps = document.querySelector('.bps-logo').src;
     document.querySelector('.top-logo').src = logoBps;
@@ -1187,10 +1187,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const button = $('sip-sign-in');
       button.disabled = true;
       $('sip-login-status').textContent = 'Memeriksa akun…';
+      let manualPasswordSupported;
       try {
         const username = $('sip-username').value.trim().toLowerCase();
         const password = $('sip-password').value;
-        const {salt} = await githubRequest({method:'salt',username});
+        const config = await githubRequest({method:'salt',username});
+        const {salt} = config;
+        manualPasswordSupported = config.manualPasswordSupported === true;
         const encoder = new TextEncoder();
         const toHex = bytes => Array.from(new Uint8Array(bytes),byte => byte.toString(16).padStart(2,'0')).join('');
         const saltBytes = Uint8Array.from(salt.match(/../g),part => parseInt(part,16));
@@ -1206,7 +1209,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         await openAuthenticatedWorkspace();
       } catch (error) {
         $('sip-password').value = '';
-        showLogin(error.message || 'Login belum dapat diproses.');
+        const deploymentOutdated = manualPasswordSupported === false && error.message === 'Username atau password salah.';
+        showLogin(deploymentOutdated
+          ? 'Login gagal. Versi Apps Script ini belum mendukung kolom Password manual.'
+          : error.message || 'Login belum dapat diproses.');
       } finally {
         button.disabled = false;
       }
@@ -1244,7 +1250,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       try {
         data = live ? await call('ambilData') : demo();
         renderProfile();
-        document.querySelector('.request-nav-label').textContent = data.pengelola ? 'Pengajuan Belanja' : 'Permintaan Saya';
+        document.querySelector('.request-nav-label').textContent = 'Pengajuan Belanja';
         $('new').hidden = data.pengelola;
         const tabs = $('nav');
         tabs.querySelector('[data-page=archive]').hidden = !data.pengelola;
@@ -1257,8 +1263,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           select.innerHTML = '<option value="">Semua Tim</option>' + data.tim.map(t => '<option>' + escape(t) + '</option>').join('');
           select.value = before;
         }
-        $('team-filter').hidden = !data.pengelola;
-        $('my-requests').hidden = data.pengelola;
         $('catalog').innerHTML = data.katalog.map(item => '<option value="' + escape(item.nama) + '"></option>').join('');
         populatePeriods();
         const statusSelect = document.querySelector('.status-select');
@@ -1433,7 +1437,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         '<details class="detail-history"' + (current === data.status[3] ? ' open' : '') + '><summary>Riwayat status' +
         (item.log.length ? ' · ' + item.log.length : '') + '</summary>' +
         (log ? '<ul class="timeline">' + log + '</ul>' : '<p class="sub">Belum ada perubahan status.</p>') + '</details></div>' +
-        '<div class="drawer-foot no-print"><div class="actions"><button type="button" class="button" id="print">Cetak surat</button>' +
+        '<div class="drawer-foot no-print"><div class="actions">' +
+        (data.pengelola || item.milikSaya ? '<button type="button" class="button" id="print">Cetak surat</button>' : '') +
         actions + '</div></div>';
       presentDetail();
     }
@@ -1709,7 +1714,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       document.querySelector('.home-metrics').innerHTML = metricsMarkup(requests);
       const counts = data.tim.map(tim => ({tim,count:requests.filter(item => item.tim === tim).length}));
       const max = Math.max(1,...counts.map(row => row.count));
-      document.querySelector('.team-scope').textContent = [periodLabel(periodFilter), data.pengelola ? null : 'Pengajuan saya'].filter(Boolean).join(' · ');
+      document.querySelector('.team-scope').textContent = periodLabel(periodFilter);
       document.querySelector('.team-bars').innerHTML = counts.map(({tim,count}) =>
         '<li><div class="row"><span>' + escape(tim) + '</span><strong>' + count + '</strong></div><div class="team-bar" aria-hidden="true"><span style="width:' +
         count * 100 / max + '%"></span></div></li>').join('');
@@ -2113,7 +2118,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     let preparingPrint = false;
     function printStockLetter() {
       const request = data.pengajuan.find(item => item.id === selectedId);
-      if (request) return printDocument(stockLetterMarkup(request), 'Surat Permintaan Barang ATK Cetakan DLL');
+      if (request && (data.pengelola || request.milikSaya))
+        return printDocument(stockLetterMarkup(request), 'Surat Permintaan Barang ATK Cetakan DLL');
     }
 
     function letterHeader() {
