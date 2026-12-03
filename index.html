@@ -216,6 +216,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     .approval-inputs {display:grid;gap:6px;margin-bottom:10px}
     .approval-inputs label {grid-template-columns:minmax(0,1fr) 92px;align-items:center;font-size:13px}
     .approval-inputs input {width:100%}
+    .approval-inputs .approval-item {display:grid;gap:6px;padding:9px;border:1px solid var(--line);border-radius:6px}
+    .approval-inputs .approval-category {grid-template-columns:minmax(0,1fr) minmax(140px,50%)}
+    .approval-category select {min-width:0;width:100%}
     .stock-log {margin-top:22px}
     #stock-history th:first-child {width:12rem}
     #stock-history .table-date {white-space:nowrap}
@@ -976,6 +979,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="page-heading"><p class="breadcrumb">SIPERBA Belanja <span aria-hidden="true">/</span> <span class="breadcrumb-page">Ringkasan</span></p><h1 class="active-page">Ringkasan</h1></div>
         <div class="top-actions">
           <button id="new" class="button primary" type="button" hidden><span aria-hidden="true">+</span> Buat pengajuan</button>
+          <button id="refresh-data" class="button icon-button" type="button" aria-label="Muat ulang data" title="Muat ulang data">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2 7m2-12v5h-5"/></svg>
+          </button>
+          <span id="refresh-status" class="visually-hidden" role="status"></span>
           <button id="theme-toggle" class="button icon-button theme-toggle" type="button" aria-label="Mode gelap" aria-pressed="false" title="Aktifkan mode gelap">
             <svg class="icon theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.9 13.4A9 9 0 1 1 10.6 3.1 7.1 7.1 0 0 0 20.9 13.4Z"/></svg>
             <svg class="icon theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></svg>
@@ -1026,7 +1033,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
                   <colgroup><col class="col-id"><col class="col-person"><col><col class="col-quantity"><col class="col-date"><col class="col-status"><col class="col-action"></colgroup>
                   <thead><tr>
                     <th scope="col">No. permintaan</th>
-                    <th scope="col"><button type="button" class="sort-button" data-request-sort="person">Pemohon / Tim <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
+                    <th scope="col"><button type="button" class="sort-button" data-request-sort="person">Pegawai / Tim <span class="sort-indicator" aria-hidden="true">↕</span></button></th>
                     <th scope="col">Barang</th>
                     <th scope="col">Jumlah diminta</th>
                     <th scope="col" aria-sort="descending"><button type="button" class="sort-button" data-request-sort="date">Tanggal <span class="sort-indicator" aria-hidden="true">↓</span></button></th>
@@ -1136,7 +1143,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const statusSymbols = ['◷','⋯','✓','×'];
     const statusDescriptions = ['Menunggu keputusan Admin.','Disetujui dan sedang diproses.','Pengajuan sudah selesai.','Alasan penolakan ada di riwayat.'];
     const labels = ['Belum Diproses','Sedang Diproses','Sudah Diproses','Ditolak'];
-    const teams = ['Nerwilis','Distribusi','IPDS','Produksi','Sosial'];
+    const teams = ['Nerwilis','Distribusi','IPDS','Produksi','Sosial','Umum'];
     const demoPemohon = {nama:'Pegawai Demo',peran:'User',tim:'IPDS'};
     const demoStorageKey = 'siperba:pengajuan-demo:v1';
     let data, statusFilter = '', periodFilter = '', token, selectedId;
@@ -1182,14 +1189,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $('sip-login-status').textContent = 'Memeriksa akun…';
       try {
         const username = $('sip-username').value.trim().toLowerCase();
+        const password = $('sip-password').value;
         const {salt} = await githubRequest({method:'salt',username});
+        const encoder = new TextEncoder();
+        const toHex = bytes => Array.from(new Uint8Array(bytes),byte => byte.toString(16).padStart(2,'0')).join('');
         const saltBytes = Uint8Array.from(salt.match(/../g),part => parseInt(part,16));
-        const key = await crypto.subtle.importKey('raw',new TextEncoder().encode($('sip-password').value),
+        const key = await crypto.subtle.importKey('raw',encoder.encode(password),
           'PBKDF2',false,['deriveBits']);
-        const proof = await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:saltBytes,
-          iterations:600000},key,256);
-        const proofHex = Array.from(new Uint8Array(proof),part => part.toString(16).padStart(2,'0')).join('');
-        const result = await githubRequest({method:'login',username,proof:proofHex});
+        const [proof,manualProof] = await Promise.all([
+          crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:saltBytes,iterations:600000},key,256),
+          crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify([salt,password])))
+        ]);
+        const result = await githubRequest({method:'login',username,proof:toHex(proof),manualProof:toHex(manualProof)});
         $('sip-password').value = '';
         sessionStorage.setItem(sessionKey,result.session);
         await openAuthenticatedWorkspace();
@@ -1415,7 +1426,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const actions = decision ? button(3,'Tolak','danger') + button(1,'Setujui','primary') :
         finish ? button(2,'Tandai selesai dan tambah stok','primary') : '';
       $('detail-content').innerHTML = drawerHeader('Detail pengajuan', item.id.toUpperCase(), summary) +
-        '<div class="drawer-body"><dl class="detail-meta"><div><dt>Pemohon</dt><dd>' + escape(item.nama) +
+        '<div class="drawer-body"><dl class="detail-meta"><div><dt>Pegawai / Tim</dt><dd>' + escape(item.nama) +
         ' · ' + escape(item.tim) + '</dd></div><div><dt>Diajukan</dt><dd>' + date(item.dibuat) +
         '</dd></div></dl><section class="detail-items" aria-label="Rincian barang"><h3>Rincian barang</h3>' +
         itemTable(item.rincian, false, item.rincian.some(row => row.disetujui != null)) + '</section>' +
@@ -1438,11 +1449,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       const heading = reject ? 'Tolak pengajuan' : finish ? 'Selesaikan pengajuan' : 'Setujui pengajuan';
       const confirmation = reject ? 'Konfirmasi penolakan' : finish ? 'Selesaikan dan tambah stok' : 'Setujui dan proses';
       const help = reject ? 'Alasan ini akan tampil kepada pemohon.' : finish ?
-        'Jumlah yang disetujui akan dicatat sebagai stok masuk.' : 'Isi jumlah untuk setiap barang, hingga batas yang diminta.';
+        'Jumlah yang disetujui akan dicatat sebagai stok masuk.' : 'Periksa nama barang, isi jumlah disetujui, dan pilih klasifikasinya.';
       $('detail-content').innerHTML = drawerHeader(heading, item.id.toUpperCase()) +
         '<div class="drawer-body"><form id="request-action-form" class="detail-decision" data-transition="' + index +
         '" data-mood="' + (reject ? 'reject' : 'approve') + '" novalidate><p>' + help + '</p>' +
-        (quantities ? approvalFields(item.rincian) : '') +
+        (quantities ? approvalFields(item.rincian,index === 1) : '') +
         '<label>' + (reject ? 'Alasan penolakan' : 'Catatan (opsional)') +
         '<textarea id="action-note" maxlength="1500" rows="2"' + (reject ? ' required' : '') + '></textarea></label></form></div>' +
         '<div class="drawer-foot no-print"><p id="action-error" class="error" role="alert"></p><div class="actions">' +
@@ -1463,11 +1474,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     function itemTable(lines, legacy, showApproval = false) {
+      const showCategory = !legacy && lines.some(line => line.klasifikasi);
       return '<div class="scroll section"><table><thead><tr><th>Barang</th><th>Jumlah</th><th>Satuan</th>' +
-        (legacy ? '<th>Status Asli</th><th>Waktu Approval</th>' : '') + (showApproval ? '<th>Disetujui</th>' : '') + '<th>Catatan</th></tr></thead><tbody>' +
-        lines.map(line => '<tr><td>' + escape(line.nama) + '</td><td>' + escape(line.jumlah) + '</td><td>' + escape(line.satuan) + '</td>' +
+        (legacy ? '<th>Status Asli</th><th>Waktu Approval</th>' : '') + (showApproval ? '<th>Disetujui</th>' : '') +
+        (showCategory ? '<th>Klasifikasi</th>' : '') + '<th>Catatan</th></tr></thead><tbody>' +
+        lines.map(line => '<tr><td>' + escape(line.nama) +
+          (line.namaDiajukan && line.namaDiajukan !== line.nama ? '<div class="sub">Diajukan sebagai ' + escape(line.namaDiajukan) + '</div>' : '') +
+          '</td><td>' + escape(line.jumlah) + '</td><td>' + escape(line.satuan) + '</td>' +
           (legacy ? '<td>' + escape(line.status) + '</td><td>' + escape(legacyDate(line.waktu)) + '</td>' : '') +
           (showApproval ? '<td>' + escape(line.disetujui ?? '—') + '</td>' : '') +
+          (showCategory ? '<td>' + escape(line.klasifikasi || '—') + '</td>' : '') +
           '<td class="item-note">' + escape(line.catatan || '—') + '</td></tr>').join('') + '</tbody></table></div>';
     }
 
@@ -1868,8 +1884,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         noteField.focus();
         return;
       }
-      const fields = [...form.querySelectorAll('.approval-inputs input')];
+      const fields = [...form.querySelectorAll('.approval-inputs input[type="number"]')];
+      const names = [...form.querySelectorAll('input[name="namaBarangDisetujui"]')];
+      const categories = [...form.querySelectorAll('select[name="klasifikasi"]')];
       const quantities = fields.length ? fields.map(field => field.valueAsNumber) : null;
+      const invalidName = names.find(field => !field.value.trim() || !field.checkValidity());
+      if (invalidName) {
+        error.textContent = 'Isi nama barang, maksimal 180 karakter.';
+        invalidName.focus();
+        return;
+      }
       if (quantities && !fields.every(field => field.checkValidity())) {
         const invalid = fields.find(field => !field.validity.valid);
         error.textContent = 'Jumlah wajib diisi dan tidak boleh melebihi jumlah yang diminta.';
@@ -1882,10 +1906,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         fields[0].focus();
         return;
       }
+      const emptyCategory = categories.find(field => !field.value);
+      if (emptyCategory) {
+        error.textContent = 'Pilih klasifikasi untuk setiap barang.';
+        emptyCategory.focus();
+        emptyCategory.reportValidity();
+        return;
+      }
       form.setAttribute('aria-busy','true');
       controls.forEach(control => control.disabled = true);
       try {
-        if (live) await call('ubahStatus', requestId, data.status[index], note, quantities);
+        if (live) await call('ubahStatus', requestId, data.status[index], note, quantities,
+          index === 1 ? categories.map(field => field.value) : null,
+          index === 1 ? names.map(field => field.value.trim()) : null);
         else demoTransition(requestId, index, note, quantities);
         const loaded = await start();
         if ($('detail').open && form.isConnected) {
@@ -1990,11 +2023,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       document.querySelector('[data-page-turn="1"]').disabled = requestPage === pages;
     }
 
-    function approvalFields(items) {
+    function approvalFields(items, classify) {
+      const options = (data.klasifikasiBelanja || []).map(category =>
+        '<option>' + escape(category) + '</option>').join('');
       return '<div class="approval-inputs"><strong>Jumlah disetujui per barang</strong>' + items.map(item =>
-        '<label><span>' + escape(item.nama) + '<span class="sub"> · Maks. ' + escape(item.jumlah) + ' ' +
+        '<div class="approval-item">' + (classify ?
+          '<label class="approval-category">Nama barang<input name="namaBarangDisetujui" maxlength="180" required aria-label="Nama barang untuk ' +
+          escape(item.nama) + '" value="' + escape(item.nama) + '"></label>' : '') +
+        '<label><span>' + (classify ? 'Jumlah disetujui' : escape(item.nama)) + '<span class="sub"> · Maks. ' + escape(item.jumlah) + ' ' +
         escape(item.satuan) + '</span></span><input type="number" min="0" max="' + escape(item.jumlah) +
-        '" step="any" required aria-label="Jumlah disetujui untuk ' + escape(item.nama) + '"></label>').join('') + '</div>';
+        '" step="any" required aria-label="Jumlah disetujui untuk ' + escape(item.nama) + '"></label>' +
+        (classify ? '<label class="approval-category">Klasifikasi<select name="klasifikasi" required aria-label="Klasifikasi untuk ' +
+          escape(item.nama) + '"><option value="">Pilih klasifikasi</option>' + options + '</select></label>' : '') +
+        '</div>').join('') + '</div>';
     }
 
     function stockButton(item) {
@@ -2079,38 +2120,58 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return '<header><img src="' + escape(logoBps) + '" alt="Logo BPS"><span>BADAN PUSAT STATISTIK<br>KABUPATEN LEMBATA</span></header>';
     }
 
-    function letterSigners(includeImages) {
-      const sign = (role,name,nip,index) => '<div><p>' + role + ',</p><div class="letter-sign">' +
+    function letterSigners(requests,includeImages) {
+      const defaultSigner = ['Gunawan Zulfi','199707242021041001',1];
+      const signers = new Map([
+        ['nerwilis',['Maria Kewa','199502102019012001']],
+        ['sosial',['Yustinus Laba','198406012011011014']],
+        ['distribusi',['Leonard Risalis Lalang','198307302010031001']],
+        ['produksi',['Yanuarius Dudeng','197401011996031001']],
+        ['ipds',['Rusdin Ashari Syarif','197205061994011001']],
+        ['umum',defaultSigner]
+      ]);
+      const distinctTeams = new Set(requests.map(request => String(request.tim || '').trim().toLowerCase()
+        .replace(/^tim\s+/,'').replace(/^nerwili$/,'nerwilis')));
+      const [name,nip,index] = distinctTeams.size === 1 ? signers.get([...distinctTeams][0]) ?? defaultSigner : defaultSigner;
+      const sign = (role,name,nip,index) => '<div><p>' + escape(role) + ',</p><div class="letter-sign">' +
         (includeImages && letterSignatures[index] ? '<img alt="" src="' + letterSignatures[index] + '">' : '') +
-        '</div><u>' + name + '</u><p>NIP. ' + nip + '</p></div>';
+        '</div><u>' + escape(name) + '</u><p>NIP. ' + escape(nip) + '</p></div>';
       return '<div class="letter-signs">' + sign('Administrator Gudang','M. Aliuddin Ap.','2000042023021001',0) +
-        sign('Penanggung Jawab','Gunawan Zulfi','199707242021041001',1) + '</div>';
+        sign('Penanggung Jawab',name,nip,index) + '</div>';
     }
 
     function approvedQuantity(item,complete) {
       return complete ? escape(item.disetujui ?? '') : '';
     }
 
+    function letterRequestDate(request) {
+      const approvedAt = request.log?.find(event => event.status === 'Sedang Diproses')?.waktu;
+      const value = approvedAt || request.dibuat;
+      return value && Number.isFinite(Date.parse(value)) ? shortDate.format(new Date(value)) : '';
+    }
+
     function stockLetterMarkup(request) {
       const complete = request.terakhir.status === data.status[2];
       const approvalDate = complete ? request.terakhir.waktu : request.dibuat;
-      const rows = request.rincian.map((item,i) => '<tr><td>' + (i+1) + '</td><td>' + escape(item.nama) + '</td><td>' +
+      const rowDate = escape(letterRequestDate(request));
+      const rows = request.rincian.map((item,i) => '<tr><td>' + (i+1) + '</td><td>' + rowDate + '</td><td>' + escape(item.nama) + '</td><td>' +
         escape(item.satuan) + '</td><td>' + escape(item.jumlah) + '</td><td data-approved>' +
         approvedQuantity(item,complete) + '</td><td>' + escape(item.catatan || '') + '</td></tr>').join('');
       const stamp = value => value && Number.isFinite(Date.parse(value)) ? formatSurat.format(new Date(value)) : '';
       return '<section>' + letterHeader() +
         '<h1>SURAT PERMINTAAN BARANG<br>ATK/CETAKAN/DLL</h1><dl><dt>Tanggal</dt><dd>: ' + stamp(request.dibuat) +
-        '</dd><dt>Unit Kerja</dt><dd>: BPS Kabupaten Lembata</dd></dl><table><thead><tr><th>No</th><th>Nama Barang</th>' +
+        '</dd><dt>Unit Kerja</dt><dd>: BPS Kabupaten Lembata</dd></dl><table><thead><tr><th>No</th><th>Tanggal</th><th>Nama Barang</th>' +
         '<th>Satuan Barang</th><th>Banyaknya Diminta</th><th>Banyaknya Disetujui</th><th>Keterangan</th></tr></thead><tbody>' +
         rows + '</tbody></table><footer class="letter-footer"><p class="letter-place">Lewoleba, ' + stamp(approvalDate) +
-        '</p>' + letterSigners(complete) + '</footer></section>';
+        '</p>' + letterSigners([request],complete) + '</footer></section>';
     }
 
     function requestReportMarkup(requests,number,letterDate) {
       let rowNumber = 0;
       const rows = requests.map(request => {
         const complete = request.terakhir.status === data.status[2];
-        return request.rincian.map(item => '<tr><td>' + (++rowNumber) + '</td><td>' + escape(item.nama) + '</td><td>' +
+        const rowDate = escape(letterRequestDate(request));
+        return request.rincian.map(item => '<tr><td>' + (++rowNumber) + '</td><td>' + rowDate + '</td><td>' + escape(item.nama) + '</td><td>' +
           escape(item.satuan) + '</td><td>' + escape(item.jumlah) + '</td><td data-approved>' +
           approvedQuantity(item,complete) + '</td><td>' + escape(item.catatan || '') + '</td></tr>').join('');
       }).join('');
@@ -2119,12 +2180,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       return '<section class="request-report">' + letterHeader() + '<h1>SURAT PERMINTAAN BARANG<br>ATK/CETAKAN/DLL</h1>' +
         '<dl><dt>Nomor Surat</dt><dd>: ' + escape(number) + '</dd><dt>Tanggal</dt><dd>: ' + escape(dateStamp) +
         '</dd><dt>Unit Kerja</dt><dd>: BPS Kabupaten Lembata</dd></dl>' +
-        '<table><colgroup><col style="width:6%"><col style="width:28%"><col style="width:16%">' +
-        '<col style="width:17%"><col style="width:17%"><col style="width:16%"></colgroup>' +
-        '<thead><tr><th scope="col">No</th><th scope="col">Nama Barang</th><th scope="col">Satuan Barang</th>' +
+        '<table><colgroup><col style="width:5%"><col style="width:15%"><col style="width:23%"><col style="width:13%">' +
+        '<col style="width:14%"><col style="width:16%"><col style="width:14%"></colgroup>' +
+        '<thead><tr><th scope="col">No</th><th scope="col">Tanggal</th><th scope="col">Nama Barang</th><th scope="col">Satuan Barang</th>' +
         '<th scope="col">Banyaknya Diminta</th><th scope="col">Banyaknya Disetujui</th><th scope="col">Keterangan</th>' +
         '</tr></thead><tbody>' + rows + '</tbody></table><footer class="letter-footer"><p class="letter-place">Lewoleba, ' +
-        escape(formatSurat.format(letterDate)) + '</p>' + letterSigners(false) + '</footer></section>';
+        escape(formatSurat.format(letterDate)) + '</p>' + letterSigners(requests,false) + '</footer></section>';
     }
 
     async function printDocument(markup,title) {
@@ -2347,6 +2408,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ['teams','search','home-period','list-period'].forEach(id =>
       $(id).addEventListener(id === 'search' ? 'input' : 'change',() => { requestPage = 1; },true));
     document.querySelector('.status-select').addEventListener('change',() => { requestPage = 1; },true);
+    $('refresh-data').addEventListener('click',async event => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      $('refresh-status').textContent = 'Memuat ulang data.';
+      try {
+        $('refresh-status').textContent = await start() ? 'Data sudah diperbarui.' : 'Data belum dapat diperbarui.';
+      } finally {
+        button.disabled = false;
+      }
+    });
     if (live) setInterval(() => {
       if (!document.hidden && $('sip-login').hidden &&
           sessionStorage.getItem(sessionKey) &&
