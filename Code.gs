@@ -1,10 +1,9 @@
 const CONFIG = {
-  sumber: 'AKfycbzMMqc28WngHeP2GAUCD2z6VsoQSuoJcMyi1RiorsN2OLo6zI2HkDEwXSvmetbAJ2RD2w',
   database: '1Uhj60K4Z1WE0f4cTX6JlmF7bFR6Rl42n1_VDFQOTCys',
   tim: ['Nerwilis', 'Distribusi', 'IPDS', 'Produksi', 'Sosial'],
   status: ['Belum Diproses', 'Sedang Diproses', 'Sudah Diproses', 'Ditolak'],
   tabel: {
-    Akun: ['Email', 'Nama', 'Peran', 'Tim', 'Aktif'],
+    Akun: ['Email', 'Nama', 'Peran', 'Tim', 'Aktif', 'Username', 'Salt', 'Password Hash'],
     Stok_Dashboard: ['Kode Barang', 'Nama Barang', 'Satuan', 'Saldo', 'Diperbarui'],
     Pengajuan_Belanja: ['ID', 'Dibuat', 'Email Pemohon', 'Pemohon', 'Tim', 'Keperluan', 'Rincian JSON'],
     Riwayat_Status: ['ID Pengajuan', 'Waktu', 'Status', 'Email Petugas', 'Nama Petugas', 'Peran', 'Catatan', 'Data JSON'],
@@ -35,9 +34,8 @@ function periksaDatabase_() {
 }
 
 function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('SIPERBA | BPS Kabupaten Lembata')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  return HtmlService.createHtmlOutput('<p><a href="https://gunawanzulfi-cpu.github.io/Siperba5308/" target="_top">Buka SIPERBA</a></p>')
+    .setTitle('SIPERBA | BPS Kabupaten Lembata');
 }
 
 function ambilData() {
@@ -78,7 +76,8 @@ function ambilData() {
 function ajukan(data) {
   const db = database_();
   const pengguna = identitas_(db);
-  if (pengguna.peran !== 'User' || !CONFIG.tim.includes(pengguna.tim)) {
+  const tim = pengguna.tim === 'Seluruh tim' ? data.tim : pengguna.tim;
+  if (pengguna.peran !== 'User' || !CONFIG.tim.includes(tim)) {
     throw new Error('Pengajuan dibuat oleh akun pemohon tim teknis.');
   }
   const keperluan = teks_(data.keperluan, 1500);
@@ -104,7 +103,7 @@ function ajukan(data) {
     const dibuat = ada ? ada[1] : new Date();
     if (!ada) {
       tambah_(db, 'Pengajuan_Belanja', [id, dibuat, pengguna.email, pengguna.nama,
-        pengguna.tim, keperluan, JSON.stringify(rincian)]);
+        tim, keperluan, JSON.stringify(rincian)]);
     }
     if (!baris_(db, 'Riwayat_Status').some(baris => baris[0] === id)) {
       catat_(db, id, dibuat, CONFIG.status[0], pengguna, 'Pengajuan dikirim');
@@ -262,8 +261,8 @@ function timArsip_(tim) {
 }
 
 function identitas_(db) {
-  const email = Session.getActiveUser().getEmail().trim().toLowerCase();
-  if (!email) throw new Error('Identitas Google belum tersedia. Hubungi pengelola aplikasi.');
+  const email = githubVerifiedEmail_.trim().toLowerCase();
+  if (!email) throw new Error('Silakan masuk ke SIPERBA.');
   const akun = baris_(db, 'Akun').filter(baris => String(baris[0]).trim().toLowerCase() === email && String(baris[4]).toLowerCase() === 'true');
   if (akun.length !== 1 || !['User', 'Pemohon', 'Admin', 'Kasubbag', 'Tim Umum'].includes(akun[0][2])) {
     throw new Error('Akun belum memiliki akses SIPERBA.');
@@ -273,7 +272,7 @@ function identitas_(db) {
 }
 
 function database_() {
-  if (!CONFIG.database || CONFIG.database === CONFIG.sumber) throw new Error('Gunakan salinan database SIPERBA.');
+  if (!CONFIG.database) throw new Error('Isi ID Spreadsheet database SIPERBA.');
   return SpreadsheetApp.openById(CONFIG.database);
 }
 

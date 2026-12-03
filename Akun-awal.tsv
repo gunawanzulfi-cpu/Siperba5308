@@ -1,0 +1,3 @@
+Email	Nama	Peran	Tim	Aktif	Username	Salt	Password Hash
+admin@siperba.local	Administrator Persediaan	Admin	Tim Subbagian Umum	TRUE	admin	199430d0adce6493e7bd2cd020f6eeb8	73b8561bdf9cb5c7c5d2ae556ed5572bf5e43a29f39b103fa433723395762f88
+user@siperba.local	Pegawai Peminta Barang	User	Seluruh tim	TRUE	user	27fb5ce1e8d13077e9f0f5b79dbf7efb	9c130eaadf76c55c2542ffecc8fbd90e1d564c2766cfcd742c88edf8e729e866
