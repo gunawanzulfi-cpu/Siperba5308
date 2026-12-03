@@ -5,13 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <style>
-    #sip-login {min-height:100dvh;display:grid;place-items:center;padding:20px;background:#e8f3fc;color:#0e2d4d}
-    #sip-login section {width:min(100%,420px);padding:28px;border:1px solid #b9d1e3;border-radius:10px;background:#f9fcff}
-    #sip-login h1 {font-size:26px;margin-block:10px}
-    #sip-login img {object-fit:contain}
-    #sip-login p {margin-block:10px}
-    #sip-login form,#sip-login label {display:grid;gap:7px}
-    #sip-sign-in {margin-block:4px}
+    #sip-login {min-height:100dvh;display:grid;place-items:center;padding:16px;background:#f2f7fb;color:#0e2d4d}
+    #sip-login section {width:min(100%,360px);padding:22px;border:1px solid #b9d1e3;border-radius:9px;background:#fff}
+    #sip-login h1 {font-size:22px;margin:8px 0 13px}
+    #sip-login img {display:block;object-fit:contain}
+    #sip-login form {display:grid;gap:10px}
+    #sip-login label {display:grid;gap:4px}
+    #sip-login input {min-height:40px}
+    #sip-sign-in {margin-top:2px}
+    #sip-login-status:not(:empty) {margin:10px 0 0}
   </style>
   <title>SIPERBA | BPS Kabupaten Lembata</title>
   <script id="theme-preference">
@@ -943,7 +945,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <main id="sip-login" hidden aria-labelledby="sip-login-title">
     <section>
       <img id="sip-login-logo" width="56" height="44" alt="BPS">
-      <p>BPS Kabupaten Lembata</p>
       <h1 id="sip-login-title">Masuk ke SIPERBA</h1>
       <form id="sip-login-form">
         <label>Username<input id="sip-username" autocomplete="username" maxlength="64" required></label>
@@ -1162,10 +1163,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     async function call(method, ...args) {
+      const session = sessionStorage.getItem(sessionKey);
       try {
-        return await githubRequest({method,args,session:sessionStorage.getItem(sessionKey)});
+        return await githubRequest({method,args,session});
       } catch (error) {
-        if (error.code === 'SESSION_EXPIRED') {
+        if (error.code === 'SESSION_EXPIRED' && sessionStorage.getItem(sessionKey) === session) {
           sessionStorage.removeItem(sessionKey);
           showLogin(error.message);
         }
@@ -1190,7 +1192,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         const result = await githubRequest({method:'login',username,proof:proofHex});
         $('sip-password').value = '';
         sessionStorage.setItem(sessionKey,result.session);
-        location.reload();
+        await openAuthenticatedWorkspace();
       } catch (error) {
         $('sip-password').value = '';
         showLogin(error.message || 'Login belum dapat diproses.');
@@ -1200,25 +1202,31 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
 
     async function bootGithubLogin() {
-      showLogin();
       $('sip-login-form').addEventListener('submit',signIn);
-      if (!sessionStorage.getItem(sessionKey)) return;
-      if (!await start()) {
-        showLogin($('notice').textContent);
+      if (!sessionStorage.getItem(sessionKey)) {
+        showLogin();
         return;
       }
-      const logout = document.createElement('button');
-      logout.className = 'button';
-      logout.type = 'button';
-      logout.textContent = 'Keluar';
-      logout.addEventListener('click',async () => {
-        try { await call('logout'); } catch {}
-        sessionStorage.removeItem(sessionKey);
-        location.reload();
-      });
-      document.querySelector('.top-actions').append(logout);
+      await openAuthenticatedWorkspace();
+    }
+
+    async function openAuthenticatedWorkspace() {
+      if (!$('sip-sign-out')) {
+        const logout = document.createElement('button');
+        logout.id = 'sip-sign-out';
+        logout.className = 'button';
+        logout.type = 'button';
+        logout.textContent = 'Keluar';
+        logout.addEventListener('click',async () => {
+          try { await call('logout'); } catch {}
+          sessionStorage.removeItem(sessionKey);
+          location.reload();
+        });
+        document.querySelector('.top-actions').append(logout);
+      }
       $('sip-login').hidden = true;
       document.querySelector('.app-shell').hidden = false;
+      await start();
     }
 
     async function start() {
@@ -1250,7 +1258,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         return true;
       } catch(error) {
         $('notice').hidden = false;
-        $('notice').textContent = error.message || String(error);
+        $('notice').textContent = error instanceof TypeError
+          ? 'Koneksi ke SIPERBA terputus. Coba muat ulang data.'
+          : error.message || String(error);
+        if (sessionStorage.getItem(sessionKey)) {
+          const retry = document.createElement('button');
+          retry.type = 'button';
+          retry.className = 'button';
+          retry.textContent = 'Coba lagi';
+          retry.addEventListener('click',async () => {
+            retry.disabled = true;
+            await start();
+          },{once:true});
+          $('notice').append(' ',retry);
+        }
         return false;
       }
     }
@@ -1452,7 +1473,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
     function addItem() {
       if ($('items').children.length >= 30) return;
-      $('items').insertAdjacentHTML('beforeend','<div class="item"><label><span class="label-text">Nama barang<span class="required-star" aria-hidden="true">*</span></span><input name="nama" placeholder="Contoh: Kertas A4" list="catalog" maxlength="180" required><span class="field-error" hidden></span></label><label><span class="label-text">Jumlah<span class="required-star" aria-hidden="true">*</span></span><input name="jumlah" placeholder="0" type="number" min="0.001" step="any" required><span class="field-error" hidden></span></label><label><span class="label-text">Satuan<span class="required-star" aria-hidden="true">*</span></span><input name="satuan" placeholder="Contoh: rim" maxlength="40" required><span class="field-error" hidden></span></label><label class="note-field"><span class="label-text">Catatan (opsional)</span><textarea name="catatan" rows="1" maxlength="500" placeholder="Contoh: 80 gsm, warna putih"></textarea><span class="field-error" hidden></span></label><button class="button" type="button" data-remove aria-label="Hapus barang">×</button></div>');
+      $('items').insertAdjacentHTML('beforeend','<div class="item"><label><span class="label-text">Nama barang<span class="required-star" aria-hidden="true">*</span></span><input name="nama" placeholder="Contoh: Kertas A4" list="catalog" maxlength="180" required><span class="field-error" hidden></span></label><label><span class="label-text">Jumlah<span class="required-star" aria-hidden="true">*</span></span><input name="jumlah" placeholder="1" type="number" inputmode="numeric" min="1" step="1" required><span class="field-error" hidden></span></label><label><span class="label-text">Satuan<span class="required-star" aria-hidden="true">*</span></span><input name="satuan" placeholder="Contoh: rim" maxlength="40" required><span class="field-error" hidden></span></label><label class="note-field"><span class="label-text">Catatan (opsional)</span><textarea name="catatan" rows="1" maxlength="500" placeholder="Contoh: 80 gsm, warna putih"></textarea><span class="field-error" hidden></span></label><button class="button" type="button" data-remove aria-label="Hapus barang">×</button></div>');
       updateFormCounters();
     }
 
@@ -1612,7 +1633,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         field.setAttribute('aria-invalid','true');
         const message = field.nextElementSibling;
         if (message?.classList.contains('field-error')) {
-          message.textContent = field.validationMessage;
+          message.textContent = field.name === 'jumlah' &&
+            (field.validity.stepMismatch || field.validity.rangeUnderflow)
+            ? 'Masukkan bilangan bulat minimal 1.'
+            : field.validationMessage;
           message.hidden = false;
         }
         if (formStep !== 1) return;
